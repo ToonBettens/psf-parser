@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any, BinaryIO
 
 from psf_parser._ascii.tokenizer import Tokenizer
 from psf_parser._check import add_type, add_variable
 from psf_parser._columns import as_column, defer_columns, file_stamp
 from psf_parser.errors import PsfParseError, PsfStructureError
-from psf_parser.model import Kind, PsfFile, PsfType, Role, Scalar, Variable
+from psf_parser.model import File, Kind, PsfType, Role, Scalar, Variable
 
 SCALAR_KINDS = {
     "KW_STRING": Kind.STRING,
@@ -25,13 +24,14 @@ SECTIONS = {"KW_TYPE", "KW_SWEEP", "KW_TRACE", "KW_VALUE", "KW_END"}
 class AsciiParser:
     """Parses one psfascii file: its declarations at once, and the columns of a table when asked."""
 
-    def __init__(self, path: str | Path):
-        self.path = Path(path)
-        self.file = PsfFile(path=self.path)
+    def __init__(self, file: File):
+        assert file.path is not None
+        self.path = file.path
+        self.file = file
         self.values_at = 0
         self.values_row = 1
 
-    def read_schema(self) -> PsfFile:
+    def read_schema(self) -> File:
         stamp = file_stamp(self.path)
         with open(self.path, "rb") as handle:
             self._check_complete(handle)

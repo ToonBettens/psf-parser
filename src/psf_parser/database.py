@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -14,9 +14,8 @@ from typing import Any
 import numpy as np
 
 from psf_parser._columns import as_column
-from psf_parser._load import load
 from psf_parser.errors import PsfParseError, PsfParserError
-from psf_parser.model import Kind, Properties, PsfFile, Variable
+from psf_parser.model import File, Kind, Properties, Scalar, Variable
 
 LOGFILE = "logFile"
 ENTRY_FIELDS = ("analysisType", "dataFile", "parent", "sweepVariable")
@@ -73,6 +72,9 @@ class _Level:
 class Analysis:
     """One result tree of a raw folder: an analysis with the sweeps around it.
 
+    Analyses come from a `Database`. `a[name]` is short for `a.signals[name]`, and raises `KeyError`
+    for an unknown name.
+
     Attributes:
         path: The netlist path, such as `"mysweep/mynestedsweep/ac2"`, or the entry name when it
             can't be derived safely.
@@ -86,7 +88,7 @@ class Analysis:
         self.entry = root.entry
         self.has_path = path is not None
         self.path = path if path is not None else root.entry
-        self._loaded: dict[str, PsfFile | Exception] = {}
+        self._loaded: dict[str, File | Exception] = {}
         self._coordinates_of: dict[str, _Coordinates] = {}
 
     @cached_property
@@ -128,6 +130,17 @@ class Analysis:
         return tuple(leaf.data_file for leaf in self._leaves if not leaf.data_file.is_file())
 
     @cached_property
+    def _size(self) -> int:
+        """The bytes of the data files in this tree that exist, sweep files included, checked once."""
+        files = set()
+        pending = [self._root]
+        while pending:
+            node = pending.pop()
+            files.add(node.data_file)
+            pending.extend(node.children)
+        return sum(file.stat().st_size for file in files if file.is_file())
+
+    @cached_property
     def signals(self) -> Mapping[str, Signal]:
         """Every quantity of this analysis by name, read-only.
 
@@ -156,11 +169,11 @@ class Analysis:
         except KeyError:
             raise KeyError(f"no signal {name!r} in {self.path!r}; available: {', '.join(self.signals)[:200]}") from None
 
-    def _try_load(self, node: _Node) -> PsfFile | Exception:
+    def _try_load(self, node: _Node) -> File | Exception:
         """A data file, loaded once, or the error loading it raised."""
         if node.entry not in self._loaded:
             try:
-                self._loaded[node.entry] = load(node.data_file)
+                self._loaded[node.entry] = File(node.data_file)
             except (OSError, PsfParserError) as error:
                 self._loaded[node.entry] = error
         return self._loaded[node.entry]
@@ -236,8 +249,8 @@ class _Coordinates:
 class Axis:
     """One axis of a Signal: a sweep level, or the innermost axis of the leaf files.
 
-    An axis that differs between the points of the axes outside it is ragged: it keeps its name and
-    units, and its values raise until those outer axes are indexed.
+    Axes come from `Signal.axes`. An axis that differs between the points of the axes outside it is
+    ragged: it keeps its name and units, and its values raise until those outer axes are indexed.
 
     Attributes:
         name: The swept parameter, such as `"R1:r"` or `"freq"`, or for a level that sweeps several
@@ -305,9 +318,12 @@ class _Layout:
 class Signal:
     """One quantity of an analysis over all its files, such as `out[R1:r, C1:c, freq]`.
 
-    Indexing takes the kept axes in order: `s[1]` is the Signal at the second point of the first axis,
-    with the remaining axes. `at()` selects by value on any axis. A struct quantity, such as a noise
-    contribution per device, has `fields`, and `field(name)` is again a Signal.
+    Signals come from `Analysis.signals`. Indexing takes the remaining axes in order: `s[1]` is the
+    Signal at the second point of the first axis, with the remaining axes. An index past the end of an
+    axis raises `IndexError`, and one on a ragged axis raises `ValueError`. Looping over a Signal gives
+    `s[0]`, `s[1]` and so on along its first axis, and `len(s)` is that axis's length; both raise
+    `TypeError` for a Signal without axes. `at()` selects by value on any axis. A struct quantity, such as a noise contribution per device, has `fields`, and
+    `field(name)` is again a Signal.
 
     Attributes:
         name: The quantity's name, as declared in the leaf files.
@@ -425,7 +441,7 @@ class Signal:
 
     @property
     def ragged(self) -> bool:
-        """Whether `values` would fail: an axis differs between outer points, or a leaf file is missing."""
+        """Whether `values` would fail: an axis differs between outer points, or a leaf file is missing or lacks it."""
         return bool(self._problems())
 
     def _problems(self) -> list[str]:
@@ -484,12 +500,20 @@ class Signal:
         Numbers come as numeric arrays, strings as object arrays of the same shape.
 
         Raises:
+            FileNotFoundError: Every leaf file of the Signal is missing, such as for one run of a sweep
+                that was stopped.
             ValueError: The quantity is a struct (use `field()`), or the Signal is ragged; the message
                 names the reason, and indexing the outer axes first gives Signals that aren't.
             PsfParseError: A leaf file's values are damaged.
         """
         if self.fields:
             raise ValueError(f"{self.name!r} is a struct with fields {', '.join(self.fields)}; use .field(name)")
+        missing = [leaf.data_file for leaf in self._layout.leaves if not leaf.data_file.is_file()]
+        if missing and len(missing) == len(self._layout.leaves):
+            names = ", ".join(file.name for file in missing[:3])
+            more = f" and {len(missing) - 3} more" if len(missing) > 3 else ""
+            verb = "is" if len(missing) == 1 else "are"
+            raise FileNotFoundError(f"{self.name!r} in {self.analysis.path!r}: {names}{more} {verb} missing")
         problems = self._problems()
         if problems:
             hint = "; index the outer axes first, such as s[0]" if len(self.axes) > 1 else ""
@@ -560,8 +584,8 @@ class Signal:
         return paths.reshape(tuple(len(layout.axes[k]) for k in outer))
 
     @property
-    def file(self) -> PsfFile:
-        """The loaded file behind this Signal, when it spans exactly one.
+    def file(self) -> File:
+        """The `File` behind this Signal, when it spans exactly one.
 
         Raises:
             ValueError: The Signal spans several files.
@@ -587,6 +611,20 @@ class Signal:
                 raise TypeError(f"index a Signal with integers, not {type(position).__name__}; slice .values instead")
             picks[level] = self._checked_position(level, int(position))
         return Signal(self.analysis, self.name, picks, self._field)
+
+    def __len__(self) -> int:
+        axes = self.axes
+        if not axes:
+            raise TypeError(f"{self.name!r} has no axes, so it has no length; use .value")
+        return len(axes[0])
+
+    def __iter__(self) -> Iterator[Signal]:
+        # Not a generator, so that a Signal without axes raises here rather than at the first step.
+        return (self[position] for position in range(len(self)))
+
+    def __bool__(self) -> bool:
+        # A Signal is an object, not a container to test for emptiness: `__len__` must not decide this.
+        return True
 
     def at(self, selection: Mapping[str, float]) -> Signal:
         """The Signal at given values of some of its axes, matched to within float rounding.
@@ -637,10 +675,19 @@ class Signal:
 class Database:
     """A Spectre raw folder, opened through its logFile.
 
-    Opening reads the logFile only. Data files are read when their values are asked for.
+    Opening reads the logFile only. Data files are read when their values are asked for. `db[path]`
+    gives an analysis by its netlist path and raises `KeyError` for an unknown one.
+
+    ```python
+    db = psf_parser.Database("raw/")
+    out = db["mysweep/mynestedsweep/ac2"]["out"]
+    out.values.shape  # (3, 3, 61), over the axes R1:r, C1:c and freq
+    ```
 
     Attributes:
         folder: The raw folder.
+        header: The logFile's header, verbatim and read-only: the netlist's first line as `design`,
+            the Spectre `version`, and when the run started as `date` and `Log Time Stamp`.
         analyses: Every analysis by its path, in logFile order. Read-only.
     """
 
@@ -657,10 +704,12 @@ class Database:
         self.folder = Path(folder)
         logfile = self.folder / LOGFILE
         if not logfile.is_file():
-            raise FileNotFoundError(f"{self.folder} has no {LOGFILE}; read single files with psf_parser.load")
+            raise FileNotFoundError(f"{self.folder} has no {LOGFILE}; read single files with psf_parser.File")
 
+        log = File(logfile)
+        self.header: Mapping[str, Scalar] = MappingProxyType(dict(log.header))
         nodes = {}
-        for variable in load(logfile):
+        for variable in log:
             entry = variable.value
             if not isinstance(entry, dict) or any(name not in entry for name in ENTRY_FIELDS):
                 raise PsfParseError(f"{logfile}: entry {variable.name!r} lacks the fields of an analysis")
@@ -724,12 +773,38 @@ class Database:
         raise KeyError(f"{name!r} is inside the analysis {self._by_entry[node.entry].path!r}, rooted at {node.entry!r}")
 
     def __str__(self) -> str:
-        width = max((len(path) for path in self.analyses), default=0)
-        lines = [f"Database {self.folder}: {len(self.analyses)} analyses"]
+        lines = [f"Database {self.folder}"]
+        title = str(self.header.get("design", "")).strip().removeprefix("//").strip()
+        if title:
+            lines.append(f"  {title}")
+        version = str(self.header.get("version", "")).strip()
+        started = str(self.header.get("Log Time Stamp", "")).strip()
+        run = ", ".join(part for part in (f"Spectre {version}" if version else "", started) if part)
+        if run:
+            lines.append(f"  {run}")
+
+        count = len(self.analyses)
+        rows = []
         for path, analysis in self.analyses.items():
-            note = "" if analysis.has_path else "(entry name, no netlist path)"
-            detail = " ".join(part for part in (analysis._describe(), note) if part)
-            lines.append(f"  {path:<{width}}   {detail}".rstrip())
+            notes = []
+            if not analysis.has_path:
+                notes.append("(entry name, no netlist path)")
+            if analysis.missing:
+                count_missing = len(analysis.missing)
+                notes.append(f"({count_missing} {'file' if count_missing == 1 else 'files'} missing)")
+            detail = " ".join([analysis._describe(), *notes]).strip()
+            rows.append((path, detail, _format_size(analysis._size)))
+        total = _format_size(sum(analysis._size for analysis in self.analyses.values()))
+        path_width = max((len(path) for path, _, _ in rows), default=0)
+        detail_width = max((len(detail) for _, detail, _ in rows), default=0)
+        size_width = max((len(size) for _, _, size in [*rows, ("", "", total)]))
+        # The total on the count line ends where the size column ends.
+        line_width = 2 + path_width + 3 + detail_width + 3 + size_width
+        heading = f"{count} {'analysis' if count == 1 else 'analyses'}{':' if count else ''}"
+        lines.append("")
+        lines.append(f"{heading}{total:>{line_width - len(heading)}}" if count else heading)
+        for path, detail, size in rows:
+            lines.append(f"  {path:<{path_width}}   {detail:<{detail_width}}   {size:>{size_width}}")
         return "\n".join(lines)
 
     def __repr__(self) -> str:
@@ -796,6 +871,18 @@ def _unique_paths(candidates: dict[str, str | None]) -> dict[str, str | None]:
             return paths
         for entry in clashing:
             paths[entry] = None
+
+
+def _format_size(size: int) -> str:
+    """A byte count in decimal units with one decimal, such as `2.8 kB`."""
+    if size < 1000:
+        return f"{size} B"
+    scaled = float(size)
+    for unit in ("kB", "MB", "GB"):
+        scaled /= 1000
+        if scaled < 999.95:
+            return f"{scaled:.1f} {unit}"
+    return f"{scaled:.1f} GB"
 
 
 def _leaves_under(node: _Node) -> list[_Node]:

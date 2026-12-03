@@ -12,7 +12,7 @@ import numpy as np
 
 from psf_parser._check import check, check_row_count
 from psf_parser.errors import PsfParseError, PsfStructureError
-from psf_parser.model import Kind, PsfFile, Role, Variable
+from psf_parser.model import File, Kind, Role, Variable
 
 NUMERIC_DTYPES = {
     Kind.INT8: np.int8,
@@ -50,7 +50,7 @@ def _check_unchanged(path: Path, stamp: tuple[int, int] | None) -> None:
 
 
 def defer_columns(
-    file: PsfFile, path: Path, stamp: tuple[int, int] | None, read_columns: Callable[[], Mapping[str, Any]]
+    file: File, path: Path, stamp: tuple[int, int] | None, read_columns: Callable[[], Mapping[str, Any]]
 ) -> None:
     """Arrange for the sweep and trace columns to be read when one of them is first asked for."""
     columns = [variable for variable in file if variable.role is not Role.ENTRY]
@@ -72,7 +72,7 @@ def defer_columns(
 
 
 def defer_each_column(
-    file: PsfFile, path: Path, stamp: tuple[int, int] | None, read_column: Callable[[Variable], Any]
+    file: File, path: Path, stamp: tuple[int, int] | None, read_column: Callable[[Variable], Any]
 ) -> None:
     """Arrange for each sweep and trace column to be read on its own when it is first asked for."""
 

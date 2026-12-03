@@ -17,7 +17,7 @@ ENCODINGS = ["ascii", "binary"]
 
 @pytest.mark.parametrize("encoding", ENCODINGS)
 def test_sweep_is_a_float_array(encoding):
-    freq = psf_parser.load(RUN / encoding / "myac.ac")["freq"]
+    freq = psf_parser.File(RUN / encoding / "myac.ac")["freq"]
     assert np.asarray(freq.values).dtype == np.dtype("float64")
     assert isinstance(freq.values, np.ndarray)
     assert np.shape(freq.values) == (61,)
@@ -25,7 +25,7 @@ def test_sweep_is_a_float_array(encoding):
 
 @pytest.mark.parametrize("encoding", ENCODINGS)
 def test_ac_trace_is_a_complex_array(encoding):
-    out = psf_parser.load(RUN / encoding / "myac.ac")["out"]
+    out = psf_parser.File(RUN / encoding / "myac.ac")["out"]
     assert isinstance(out.values, np.ndarray)
     assert np.asarray(out.values).dtype == np.dtype("complex128")
     assert np.shape(out.values) == (61,)
@@ -33,7 +33,7 @@ def test_ac_trace_is_a_complex_array(encoding):
 
 @pytest.mark.parametrize("encoding", ENCODINGS)
 def test_windowed_transient_spans_its_blocks(encoding):
-    file = psf_parser.load(RUN / encoding / "mytran.tran.tran")
+    file = psf_parser.File(RUN / encoding / "mytran.tran.tran")
     assert file.sweep is not None
     assert np.shape(file.sweep.values) == (653,)
     assert np.all(np.diff(file.sweep.values) > 0)
@@ -43,7 +43,7 @@ def test_windowed_transient_spans_its_blocks(encoding):
 @pytest.mark.parametrize("encoding", ENCODINGS)
 @pytest.mark.parametrize("name", ["myac.ac", "mytran.tran.tran", "myop.dc"])
 def test_arrays_are_read_only_and_native(encoding, name):
-    for variable in psf_parser.load(RUN / encoding / name):
+    for variable in psf_parser.File(RUN / encoding / name):
         assert isinstance(variable.values, np.ndarray)
         assert variable.values.dtype.isnative
         with pytest.raises(ValueError, match="read-only"):
@@ -52,20 +52,20 @@ def test_arrays_are_read_only_and_native(encoding, name):
 
 @pytest.mark.parametrize("encoding", ENCODINGS)
 def test_entry_value_is_a_plain_python_number(encoding):
-    out = psf_parser.load(RUN / encoding / "myop.dc")["out"]
+    out = psf_parser.File(RUN / encoding / "myop.dc")["out"]
     assert np.shape(out.values) == (1,)
     assert type(out.value) is float
 
 
 def test_struct_entry_is_a_list_of_one_dict():
-    entry = psf_parser.load(RUN / "ascii" / "logFile")["myac-ac"]
+    entry = psf_parser.File(RUN / "ascii" / "logFile")["myac-ac"]
     assert type(entry.values) is list
     assert entry.value["dataFile"] == "myac.ac"
 
 
 def test_value_on_a_column_raises():
     with pytest.raises(ValueError, match=r"use \.values"):
-        _ = psf_parser.load(RUN / "binary" / "myac.ac")["out"].value
+        _ = psf_parser.File(RUN / "binary" / "myac.ac")["out"].value
 
 
 def _myac_rows() -> tuple[bytearray, int]:
@@ -88,8 +88,8 @@ def test_rows_in_a_different_order_fall_back_to_the_walk(tmp_path):
     path = tmp_path / "myac.ac"
     path.write_bytes(data)
 
-    original = psf_parser.load(RUN / "binary" / "myac.ac")
-    reordered = psf_parser.load(path)
+    original = psf_parser.File(RUN / "binary" / "myac.ac")
+    reordered = psf_parser.File(path)
     assert np.array_equal(reordered["out"].values, original["out"].values)
     assert np.array_equal(reordered["in"].values, original["in"].values)
 
@@ -101,7 +101,7 @@ def test_a_damaged_row_tag_raises(tmp_path):
     path = tmp_path / "myac.ac"
     path.write_bytes(data)
     with pytest.raises(PsfParseError):
-        _ = psf_parser.load(path)["out"].values
+        _ = psf_parser.File(path)["out"].values
 
 
 def test_a_windowed_column_of_another_type_raises(tmp_path):
@@ -112,4 +112,4 @@ def test_a_windowed_column_of_another_type_raises(tmp_path):
     path = tmp_path / "mytran.tran.tran"
     path.write_bytes(data.replace(float_type, struct.pack("!I4sII", 1, b"V", 0, 12)))
     with pytest.raises(PsfParseError, match="windowed column"):
-        _ = psf_parser.load(path)["out"].values
+        _ = psf_parser.File(path)["out"].values

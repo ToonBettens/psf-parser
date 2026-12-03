@@ -1,7 +1,7 @@
 [project]
 name = "psf-parser"
 version = "0.2.1"
-description = "A pure-python parser for Cadence's PSF format."
+description = "A pure-Python reader for Cadence Spectre's PSF results, as numpy arrays."
 authors = [
     {name = "ToonBettens",email = "toon.bettens@outlook.com"}
 ]
@@ -56,10 +56,18 @@ line-length = 120  # ruff format will break lines longer than 120 chars
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "UP", "B", "C4", "RET", "SIM", "RUF", "PLE", "PLC", "PLW"]
+select = ["E", "W", "F", "I", "UP", "B", "C4", "RET", "SIM", "RUF", "PLE", "PLC", "PLW", "D"]
 ignore = [
     "E501",     # line length is an authoring decision, not a lint failure
+    "D105",     # magic methods behave as documented on their class
+    "D107",     # a class docstring covers its __init__
 ]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]  # a test's name says what it checks
 
 [tool.ruff.lint.isort]
 known-first-party = ["psf_parser"]

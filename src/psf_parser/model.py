@@ -1,3 +1,5 @@
+"""The file layer's model: one PSF file, its types and its variables."""
+
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
@@ -25,6 +27,7 @@ class Kind(Enum):
 
     @property
     def is_scalar(self) -> bool:
+        """Whether a value of this kind is a single number or string, not an array or struct."""
         return self not in (Kind.ARRAY, Kind.STRUCT)
 
 
@@ -56,6 +59,7 @@ class PsfType:
 
     @property
     def units(self) -> str | None:
+        """The `units` property of the declaration, or None when it has none."""
         value = self.properties.get("units")
         return str(value) if value else None
 
@@ -110,11 +114,17 @@ class Variable:
 
     @property
     def units(self) -> str | None:
+        """The units the variable's declaration gives, or else its type's, or None."""
         own = self.properties.get("units")
         return str(own) if own else self.type.units
 
     @property
     def value(self) -> Any:
+        """The single value, when the variable holds exactly one.
+
+        Raises:
+            ValueError: It holds no value or more than one.
+        """
         if len(self.values) != 1:
             raise ValueError(f"{self.name!r} holds {len(self.values)} values; use .values")
         value = self.values[0]
@@ -126,21 +136,47 @@ class Variable:
         return f"<Variable {self.name}{units}: {count}{self.type.kind.value}>"
 
 
-@dataclass(eq=False)
-class PsfFile:
-    """A parsed PSF file.
+class File:
+    """One PSF file, psfascii or psfbin, read from disk.
+
+    `File(path)` reads the header, the types and the declarations at once, telling the two formats
+    apart by their contents. The columns of a table are read on first access. `f[name]` gives a
+    variable by name and raises `KeyError` for an unknown one. `len(f)` and iterating go over the
+    variables in file order.
+
+    Args:
+        path: A single PSF file, not a raw folder (that is a `Database`).
+
+    Raises:
+        FileNotFoundError: The path doesn't exist.
+        PsfParseError: The file is not PSF, is truncated, or its declarations are malformed.
 
     Attributes:
         header: Flat metadata from the HEADER section.
         types: The type catalogue.
         variables: Every declared variable, in file order.
-        path: Where it was read from, if it came from disk.
+        path: Where it was read from.
     """
 
-    header: dict[str, Scalar] = field(default_factory=dict)
-    types: dict[str, PsfType] = field(default_factory=dict)
-    variables: dict[str, Variable] = field(default_factory=dict)
-    path: Path | None = None
+    def __init__(self, path: str | Path):
+        self._clear(Path(path))
+        # The parsers import this module, so they can only be imported once it has loaded.
+        from psf_parser._read import read  # noqa: PLC0415
+
+        read(self)
+
+    @classmethod
+    def _empty(cls, path: Path | None = None) -> File:
+        """A File with nothing read yet, for a parser or a test to fill."""
+        file = cls.__new__(cls)
+        file._clear(path)
+        return file
+
+    def _clear(self, path: Path | None) -> None:
+        self.header: dict[str, Scalar] = {}
+        self.types: dict[str, PsfType] = {}
+        self.variables: dict[str, Variable] = {}
+        self.path = path
 
     @property
     def sweep(self) -> Variable | None:
@@ -174,4 +210,4 @@ class PsfFile:
 
     def __repr__(self) -> str:
         name = f" {self.path}" if self.path else ""
-        return f"<PsfFile{name}: {len(self.variables)} variables>"
+        return f"<File{name}: {len(self.variables)} variables>"

@@ -1,12 +1,13 @@
 # PSF format notes
 
-Cadence has never published a specification for PSF. Everything here was derived by reading
+The PSF specification is not publicly available. Everything here was derived by reading
 files that Spectre produced, and by cross-checking the two encodings of the same simulation.
 All of it is observed, not specified. Where something is only inferred, it says so.
 
-Corpus behind these notes: one Spectre 23.1 run of an RC low-pass filter, `psfversion 1.4.0`,
-written as both psfascii and psfbin (`tests/data/runs/rc_lowpass@23.1`). Each encoding has 37
-files: 36 data files and a logFile. Counts below refer to this run.
+Corpus behind these notes: the 14 runs in `tests/data/runs`, from Spectre 21.1, 23.1 and 25.1,
+each written as both psfascii and psfbin. Each encoding has 212 data files and 14 logFiles, and
+all report `psfversion 1.4.0` where they report one. Counts below cover the whole corpus. Worked
+examples, such as byte offsets, come from `rc_lowpass@23.1` and say so.
 
 ---
 
@@ -20,8 +21,8 @@ Regardless of encoding, a file holds three things:
 | **Type catalogue** | Named types. Mostly a units dictionary: `V` is a float with `units=V`, `key=node`, `tolerance=1e-6`. Two constructors exist: `ARRAY` and `STRUCT`. |
 | **Values** | Either a table of equal-length columns, or a set of independently typed named values. |
 
-The catalogue is largely unused: `mysweep_ac1.sweep` declares 13 types and references exactly
-one. Spectre writes its standard set of physical quantities whatever the file contains.
+The catalogue is largely unused: `mysweep_ac1.sweep` in `rc_lowpass@23.1` declares 13 types and
+references exactly one. Spectre writes its standard set of physical quantities whatever the file contains.
 
 ### 1.1 The four file shapes
 
@@ -29,17 +30,19 @@ Only `HEADER` and `END` are always present.
 
 | shape | TYPE | SWEEP | TRACE | VALUE | files | example |
 |---|:--:|:--:|:--:|:--:|--:|---|
-| **A** header only | – | – | – | – | 1 | `myinfo_Models.info` |
-| **B** named values | yes | – | – | yes | 4 | `myop.dc`, `logFile` |
-| **C** sweep, no traces | yes | yes | – | yes | 8 | `mysweep_ac1.sweep` |
-| **D** full table | yes | yes | yes | yes | 24 | `myac.ac`, `mytran.tran.tran` |
+| **A** header only | – | – | – | – | 2 | `myinfo_Models.info` |
+| **B** named values | yes | – | – | yes | 44 | `myop.dc`, `logFile` |
+| **C** sweep, no traces | yes | yes | – | yes | 38 | `mysweep_ac1.sweep` |
+| **D** full table | yes | yes | yes | yes | 128 | `myac.ac`, `mytran.tran.tran` |
+
+The counts are per encoding, without the logFiles, and the same in both.
 
 **Shape A is complete, not truncated.** `myinfo_Models` ran against a circuit with no models and
 produced a header and nothing else.
 
 **C and D are the same mechanism** at different widths: a table written row by row, each value
-labelled with its column. Every column has the same length. `mytran` has 653 values in each of
-`time`, `in`, `out` and `Vin:p`.
+labelled with its column. Every column has the same length. `mytran` in `rc_lowpass@23.1` has 653
+values in each of `time`, `in`, `out` and `Vin:p`.
 
 **B is different in kind.** Each entry carries its own type and its own annotations, so its
 variables are declared inside the value section:
@@ -96,8 +99,8 @@ annotations and may follow a type, a declaration or a value.
 The `*` after a scalar type and inside `ARRAY ( * )` appears to be a placeholder (inferred).
 Treating it as whitespace loses nothing.
 
-Values dominate the size of a large file: 97% of the bytes in the ascii `mytran` come after
-`VALUE`.
+Values dominate the size of a large file: 97% of the bytes in the ascii `mytran` of
+`rc_lowpass@23.1` come after `VALUE`.
 
 ### 2.1 Floats may arrive without a decimal point
 
@@ -180,7 +183,7 @@ offset:
 - **`CONTAINER`:** the offset at which the next container begins, which is four bytes past the next
   section's tag. Its own contents therefore end at `value - 4`.
 
-On `myop.dc`, the header container's field is `1016`, `SECTION_TYPE` sits at `1012` and the next
+On `myop.dc` in `rc_lowpass@23.1`, the header container's field is `1016`, `SECTION_TYPE` sits at `1012` and the next
 `CONTAINER` at `1016`. So every section carries a forward pointer, and a reader can skip a section
 without parsing it.
 
@@ -197,16 +200,16 @@ not a type. It means "no element type".
  1 INT8      signed byte
  2 STRING
  3 ARRAY
- 5 INT32
+ 5 INT32     signed (see 6)
 11 FLOAT64
 12 COMPLEX   two float64, real then imaginary
 16 STRUCT    members follow until STRUCT_END (18)
 ```
 
 Code 14 appears once, on the `stbstate` type of a stability margin file. Its declaration has one extra `uint32`
-(`0`) after the kind, its value is written like a string, and psfascii declares that type `STRING`. Codes 4, 6-10, 13 and 15 have never been observed. `STRING` and `ARRAY` have never been observed in
-psfbin, only in psfascii, so reading them from psfbin is untested. `INT8` and `INT32` appear only as
-struct members.
+(`0`) after the kind, its value is written like a string, and psfascii declares that type `STRING`. It is the only
+string value in any psfbin file. Codes 2, 4, 6-10, 13 and 15 have never been observed, so `ARRAY`, and `STRING`
+under code 2, are read from psfbin untested. `INT8` and `INT32` appear only as struct members.
 
 **`INT8` occupies a four-byte big-endian slot and is signed.** The value is in the last byte. Reading
 the first byte returns `0` for the value `1`. A value of `-1` hides this, since `0xFFFFFFFF` reads as
@@ -218,10 +221,12 @@ The file's first word declares how the value section is laid out:
 
 | value | name | meaning | files |
 |---:|---|---|--:|
-| 0 | `NONE` | no values at all (shape A) | 1 |
-| 512 | `TAGGED` | a table, one value at a time, each tagged with its declaration id | 28 |
-| 1024 | `WINDOWED` | a table, in blocks of contiguous per-column runs | 4 |
-| 1280 | `ENTRIES` | independently typed named values (shape B) | 3 |
+| 0 | `NONE` | no values at all (shape A) | 2 |
+| 512 | `TAGGED` | a table, one value at a time, each tagged with its declaration id | 144 |
+| 1024 | `WINDOWED` | a table, in blocks of contiguous per-column runs | 22 |
+| 1280 | `ENTRIES` | independently typed named values (shape B) | 37 |
+
+The other 7 files of a psfbin run are psfascii (see 4).
 
 **`TAGGED`** is a repeating row:
 
@@ -229,13 +234,14 @@ The file's first word declares how the value section is laid out:
 DECLARATION  uint32 column_id  value     once per column, in the same order every row
 ```
 
-Rows have a fixed size in all 28 files, whose columns are all `FLOAT64` or `COMPLEX`. So the rows can
-be read as one array, and the column ids checked against the declarations as they go by. A variable-size
-value such as a string would break this, and has never been observed in a table.
+Rows have a fixed size in all 144 files. Their columns are `FLOAT64` or `COMPLEX`, except in 6 noise files,
+whose traces are structs of `FLOAT64` (one per device). So the rows can be read as one array, and the column ids
+checked against the declarations as they go by. A variable-size value such as a string would break this, and has
+never been observed in a table.
 
 ### 3.6 The windowed layout
 
-Used for transients. Measured on `mytran.tran.tran` (653 points, 4 columns):
+Used for transients. Measured on `mytran.tran.tran` in `rc_lowpass@23.1` (653 points, 4 columns):
 
 ```
 CONTAINER_PADDING pads the section so the first block starts at PSF window size (4096)
@@ -249,7 +255,7 @@ each block:
 ```
 
 `window` is how many values a column can hold in a block, and `count` is how many it does. Blocks are
-`PSF buffer size` (16384) bytes apart, and `window` follows from that:
+`PSF buffer size` bytes apart, 16384 here, and `window` follows from that:
 
 ```
 (16384 - 8 header - 3 separators x 8) / 4 columns / 8 bytes = 511
@@ -258,15 +264,20 @@ each block:
 Observed blocks: `window=511 count=511` then `window=511 count=142`, and 511 + 142 = 653, matching
 `PSF sweep points`. The Monte Carlo transients have one block, `window=511 count=62`.
 
+Across the 22 windowed files, `PSF window size` is always 4096 and `PSF buffer size` is 16384, 24576, 36864,
+40960 or 45056.
+
 `CONTAINER_PADDING` may appear before any block, not only the first. Each column's values sit at a
 computable offset within a block, so one column can be read without touching the others.
 
-All observed windowed columns are `FLOAT64`. Whether another type can occur here is unknown.
+The columns of all 22 windowed files are `FLOAT64`. Whether another type can occur here is unknown.
 
 ### 3.7 Table of contents
 
 Immediately before the `"Clarissa"` magic, the file carries pairs of `uint32 section_id, uint32
 container_offset`:
+
+In `rc_lowpass@23.1`:
 
 ```
 myop.dc              HEADER@4  TYPE@1016  VALUE@2360
@@ -275,7 +286,7 @@ myac.ac              HEADER@4  TYPE@956   SWEEP@2304  TRACE@2420  VALUE@2560
 myinfo_Models.info   HEADER@4
 ```
 
-Every offset lands exactly on a `CONTAINER` chunk, in all 36 binary data files. A reader can therefore
+Every offset lands exactly on a `CONTAINER` chunk, in all 205 psfbin files. A reader can therefore
 seek directly to any section. For `mytran.tran.tran` the table reads `{HEADER: 4, TYPE: 1552, SWEEP:
 2956, TRACE: 3072, VALUE: 3252}` in a 36924-byte file, so the declarations end at 3252, with the
 33 KB of values behind them.
@@ -293,7 +304,7 @@ an order that is neither declaration order nor sorted.
 **TYPE**, 8-byte entries: `uint32 declaration_id, uint32 n`, where `n` is always `declaration_id` minus
 a per-file base. Derived data.
 
-**TRACE**, 16-byte entries, one per trace and one per group:
+**TRACE**, 16-byte entries, one per trace and one per group. From `rc_lowpass@23.1`:
 
 ```
 6f75 7400  0000 000c  0000 0130  ffff ffff     "out\0"  12   304   -1
@@ -319,16 +330,17 @@ psfbin wraps the traces of a windowed transient in a `GROUP_DECLARATION`:
 GROUP_DECLARATION  uint32 id  string name  uint32 member_count  <member declarations>
 ```
 
-In every file observed the group is flat, one group named `group` holding the traces. It carries no
-meaning beyond packaging, so its members can be treated as ordinary traces. `PSF groups` in the header
-says how many exist.
+In every file observed the group is flat, one group named `group` holding the traces (`PSF groups` is 1
+in all 22 windowed files). It carries no meaning beyond packaging, so its members can be treated as
+ordinary traces. `PSF groups` in the header says how many exist.
 
 Genuinely nested groups have never been observed, and no psfascii file contains a group at all, so the
 ascii spelling of one is unknown.
 
 ### 3.10 The header describes the file
 
-psfbin adds header keys that psfascii does not, and several state the file's own shape. From `mytran`:
+psfbin adds header keys that psfascii does not, and several state the file's own shape. From `mytran` in
+`rc_lowpass@23.1`:
 
 ```
 PSF types          14        number of type declarations
@@ -342,7 +354,7 @@ PSF buffer size 16384        windowed only: bytes between blocks
 PSF style           7        unknown
 ```
 
-`PSF sweep points` equals the row count in all 32 swept binary files, so it is an independent check on
+`PSF sweep points` equals the row count in all 166 swept psfbin files, so it is an independent check on
 the value section. The other added keys are `BINPSF creation time`, `PSF_LIB_BUILD_VER` and `ENV_VAR_n`.
 
 ---
@@ -352,7 +364,7 @@ the value section. The other added keys are `BINPSF creation time`, `PSF_LIB_BUI
 A raw folder holds one file per analysis, plus a `logFile`. The logFile is an ordinary shape-B PSF file
 and always psfascii, whatever `-format` the run used. Some `info` files are psfascii in a psfbin run too
 (`what=parameters`, `primitives`, `subckts`, and in 25.1 `allparameters`). Each entry is a struct
-describing one other file:
+describing one other file, as in this entry from `rc_lowpass`:
 
 ```
 "mysweep-001_mynestedsweep-002_ac2-ac" "analysisInst" (
@@ -367,13 +379,15 @@ describing one other file:
 
 ### 4.1 The sweep tree
 
-The `parent` field links entries into a forest. An empty `parent` marks a root: 12 of the 36 entries.
+The `parent` field links entries into a forest. An empty `parent` marks a root: 102 of the 212 entries
+in the 14 logFiles.
 
 | `sweep_tree_type` | entries | meaning |
 |---|--:|---|
-| `sweepNode` | 6 | a sweep with children |
-| `leafNode` | 21 | a file holding data, under a sweep |
-| absent | 9 | 7 standalone analyses, and 2 Monte Carlo roots |
+| `sweepNode` | 32 | a node with children: a sweep, or a pac, pxf, pstb or envelope analysis over its sidebands |
+| `paramSetSweepNode` | 2 | a paramset sweep (4.2) |
+| `leafNode` | 98 | a file holding data, under a node |
+| absent | 80 | 74 standalone analyses, and 6 Monte Carlo roots |
 
 **The tree comes from `parent`, not from `sweep_tree_type`.** The Monte Carlo root `mymonte_dc2-montecarlo`
 has children but no `sweep_tree_type`.
@@ -448,16 +462,15 @@ option is described as psfxl-specific, yet the key reports `1.4.0` for a psfbin 
 
 ## 6. Known unknowns
 
-- Whether `PROP_INT` and `INT32` are signed. No value in the corpus has the high bit set, so the two readings
-  cannot be told apart. They are read as signed (inferred), because `INT8` turned out to be signed and psfascii
-  can write negative integers.
+- Whether `PROP_INT` is signed. No property value in the corpus has the high bit set. It is read as signed
+  (inferred), as `INT8` and `INT32` are: the `INT32` field `cfbe` of `qn` in `every.info` (`types` runs) is
+  -2 in psfascii and reads as -2 from psfbin.
 - What `PSF style = 7` means.
 - What `0x130` means in a windowed trace index entry.
-- Datatype codes 4, 6-10, 13 and 15, and what the extra word of code 14 means.
-- psfbin files containing `STRING` or `ARRAY` values.
+- Datatype codes 2, 4, 6-10, 13 and 15, and what the extra word of code 14 means.
+- psfbin files containing `ARRAY` values, or `STRING` values under code 2.
 - Windowed columns of any type other than `FLOAT64`.
 - psfascii group declarations, and nested groups in either encoding.
-- `sweepVariable` with more than one name.
 - psfxl. It is Spectre's default (`rawfmt=psfxl`) and is not supported, so runs must pass `-format`.
 
 ---

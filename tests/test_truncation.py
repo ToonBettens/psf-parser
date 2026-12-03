@@ -1,6 +1,6 @@
 """A truncated file must fail, not parse into short columns.
 
-This is the failure mode that matters for a format with no specification. A
+This is the failure mode that matters for a format with no public specification. A
 parser that runs out of input does not usually produce nonsense -- it produces
 plausible data with rows missing, which reaches the caller looking correct.
 
@@ -31,7 +31,7 @@ def test_missing_end_raises(ascii_sample, tmp_path):
     truncated.write_text(text[: text.rindex("\nEND")])
 
     with pytest.raises(PsfParseError):
-        psf_parser.load(truncated)
+        psf_parser.File(truncated)
 
 
 def test_cut_in_half_raises(ascii_sample, tmp_path):
@@ -41,9 +41,9 @@ def test_cut_in_half_raises(ascii_sample, tmp_path):
     truncated.write_text(text[: len(text) // 2])
 
     with pytest.raises(PsfParseError):
-        psf_parser.load(truncated)
+        psf_parser.File(truncated)
 
 
 def test_intact_file_still_parses(ascii_sample):
     """The other half of the property: nothing above rejects a whole file."""
-    assert psf_parser.load(ascii_sample.path) is not None
+    assert psf_parser.File(ascii_sample.path) is not None

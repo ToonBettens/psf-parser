@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from enum import Enum
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -12,7 +11,7 @@ from psf_parser._binary.reader import BinaryReader
 from psf_parser._check import add_type, add_variable
 from psf_parser._columns import as_column, defer_columns, defer_each_column, file_stamp
 from psf_parser.errors import PsfParseError
-from psf_parser.model import Kind, PsfFile, PsfType, Role, Scalar, Variable
+from psf_parser.model import File, Kind, PsfType, Role, Scalar, Variable
 
 KINDS = {
     1: Kind.INT8,
@@ -50,9 +49,10 @@ class ValueSection(Enum):
 class BinaryParser:
     """Parses one psfbin file: its declarations at once, and the columns of a table when asked."""
 
-    def __init__(self, path: str | Path):
-        self.path = Path(path)
-        self.file = PsfFile(path=self.path)
+    def __init__(self, file: File):
+        assert file.path is not None
+        self.path = file.path
+        self.file = file
         self.types_by_id: dict[int, PsfType] = {}
         self.variables_by_id: dict[int, Variable] = {}
         self.values_at = 0
@@ -60,7 +60,7 @@ class BinaryParser:
         self.windowed: list[Variable] = []
         self.blocks: list[tuple[int, int, int]] | None = None
 
-    def read_schema(self) -> PsfFile:
+    def read_schema(self) -> File:
         self.stamp = file_stamp(self.path)
         with open(self.path, "rb") as handle:
             self.reader = BinaryReader(handle)

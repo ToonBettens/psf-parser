@@ -73,8 +73,8 @@ def _same(a: Any, b: Any, tolerance: float = 0.0) -> bool:
 
 
 def test_sample_loads(sample):
-    file = psf_parser.load(sample.path)
-    assert isinstance(file, psf_parser.PsfFile)
+    file = psf_parser.File(sample.path)
+    assert isinstance(file, psf_parser.File)
     assert file.path == sample.path
     traces = [variable for variable in file if variable.role is Role.TRACE]
     # A paramset sweep's parent declares its traces but writes none (format-notes 1.2).
@@ -93,7 +93,7 @@ def test_run_has_metadata(run):
 def test_encodings_agree(pair):
     ascii_sample, binary_sample = pair
     digits = _digits_written(ascii_sample.path)
-    from_ascii, from_binary = psf_parser.load(ascii_sample.path), psf_parser.load(binary_sample.path)
+    from_ascii, from_binary = psf_parser.File(ascii_sample.path), psf_parser.File(binary_sample.path)
 
     assert list(from_ascii.variables) == list(from_binary.variables)
     assert set(from_ascii.types) == set(from_binary.types)

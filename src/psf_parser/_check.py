@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 from psf_parser.errors import PsfStructureError
-from psf_parser.model import PsfFile, PsfType, Role, Variable
+from psf_parser.model import File, PsfType, Role, Variable
 
 SWEEP_POINTS = "PSF sweep points"
 
 
-def add_type(file: PsfFile, type_: PsfType) -> None:
+def add_type(file: File, type_: PsfType) -> None:
     """Add a type to the catalogue, raising if its name is taken."""
     if type_.name in file.types:
         raise PsfStructureError(f"duplicate type {type_.name!r}")
     file.types[type_.name] = type_
 
 
-def add_variable(file: PsfFile, variable: Variable) -> Variable:
+def add_variable(file: File, variable: Variable) -> Variable:
     """Add a variable to the file, raising if its name is taken."""
     if variable.name in file.variables:
         raise PsfStructureError(f"duplicate variable {variable.name!r} in section {variable.role.value}")
@@ -23,14 +23,14 @@ def add_variable(file: PsfFile, variable: Variable) -> Variable:
     return variable
 
 
-def check_row_count(file: PsfFile, variable: Variable, count: int) -> None:
+def check_row_count(file: File, variable: Variable, count: int) -> None:
     """Raise if a column's length differs from the row count in the file's own header (format-notes 3.10)."""
     expected = file.header.get(SWEEP_POINTS)
     if expected is not None and expected != count:
         raise PsfStructureError(f"column {variable.name!r} has {count} values, but {SWEEP_POINTS} says {expected}")
 
 
-def check(file: PsfFile) -> None:
+def check(file: File) -> None:
     """Raise if the sweep and trace columns differ in length, the usual sign of a desynchronised parser.
 
     Traces that are all empty are allowed: the parent file of a paramset sweep declares its

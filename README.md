@@ -1,71 +1,69 @@
 # psf-parser
 
-**psf-parser** is a lightweight, dependency-free Python parser for Cadence's proprietary **PSF (Parameter Storage Format)** files.
+A pure-Python reader for Cadence **PSF (Parameter Storage Format)** databases and files.
 It supports both the ASCII (`psfascii`) and binary (`psfbin`) formats.
 
 > **Note:**
-> While Spectre uses psfbin as the default output format for most simulations, transient simulations typically use the psfxl format, which this parser does not support. To avoid issues, set the output format explicitly to psfbin.
-
----
+> While Spectre uses psfbin as the default output format for most simulations, transient simulations typically use the psfxl format, which this parser does not support. To avoid issues, set the output format explicitly to psfbin:
+>
+> ```bash
+> spectre netlist.scs -format psfbin
+> ```
 
 ## Installation
-
-Install `psf-parser` directly via pip:
 
 ```bash
 pip install psf-parser
 ```
 
----
+It needs Python 3.11 or newer, and has only one dependency in numpy (for output arrays).
 
-## Usage
+## Example
 
-The `psf-parser` package provides a simple API for parsing and accessing PSF file contents.
-It automatically detects the file format (ASCII or binary), but you can also specify it manually.
-
-```python
-from psf_parser import PsfFile
-
-psf = PsfFile("path/to/psf")
-print(psf.header, psf.sweeps, psf.traces, psf.values)
-```
-
-If you prefer lower-level access to the raw registry data, you can work directly with the parser classes:
+Open the PSF database at `./raw`, take the signal `out` of the ac
+analysis `myac` inside the sweep `mysweep`, and print its shape and axes.
+Spectre wrote one file per sweep point, and it comes back as one array:
 
 ```python
-from psf_parser import PsfParser
+import psf_parser as psf
 
-parser = PsfParser("path/to/ascii/psf", format="ascii").parse()
-print(parser.header)
-print(parser.registry.types)
+db = psf.Database("./raw")
+out = db["mysweep/myac"]["out"]
+print(out.values.shape, [axis.name for axis in out.axes])
 ```
 
-**Notes:**
-- `PsfParser` acts as a factory and dispatches to the correct format-specific parser.
-- `PsfAsciiParser` and `PsfBinParser` handle the ASCII and binary formats respectively (for internal or advanced usage).
+```text
+(3, 61) ['R1:r', 'freq']
+```
 
----
+See the [guide](docs/guide.md) for how to use the package.
+
+## What is tested
+
+The PSF specification is not publicly available, so psf-parser is built
+from the files Spectre writes, and it is as good as the files it is tested
+against. The test corpus is generated on Spectre 25.1, supplemented with a few
+runs on 23.1 and 21.1. Every run is written in both psfascii and psfbin, and
+together they cover:
+
+- dc, ac, tran, noise, xf, pz, sp, stb, sens, dcmatch and info
+- pss, pac, pxf, psp, pnoise and pstb
+- qpss, qpac, qpnoise, hb, hbac and envlp
+- sweeps, nested sweeps, paramset sweeps and Monte Carlo
+
+The netlists are in `tests/netlists/`. A file that fails to read, or reads
+wrong, is the most useful thing to report: please open an issue with the
+analysis, the format, the Spectre version and, if it can be shared, the file.
 
 ## License
 
-This project is licensed under the [MIT License](./LICENSE).
-
----
+[MIT](LICENSE).
 
 ## Acknowledgements
 
-This project was made possible by the excellent prior work of:
+This project builds on the prior work of:
 
-- [`psf_utils`](https://github.com/kenkundert/psf_utils) — a psfascii parser built with PLY.
-- [`libpsf`](https://github.com/henjo/libpsf) — the original reverse-engineering project for the binary PSF format.
-
-
-## Contributing
-
-Cadence has never published a PSF specification, so this parser is built by
-reverse-engineering simulator output. Its coverage is bounded by the files it has been
-tested against, so if you have one that fails to parse, that is the most useful thing you
-can contribute.
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup and how to report a
-problematic file. Release history lives in [Releases](https://github.com/ToonBettens/psf-parser/releases).
+- [`psf_utils`](https://github.com/kenkundert/psf_utils), a psfascii parser
+  built with PLY.
+- [`libpsf`](https://github.com/henjo/libpsf), the original reverse-engineering
+  of the binary PSF format.

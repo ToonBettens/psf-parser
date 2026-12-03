@@ -2,7 +2,7 @@
 
 How the library is layered, and why. `format-notes.md` describes the file format itself.
 
-**Status:** this is the design for v1.0. The file layer is in place. The Database is designed here and not built yet.
+**Status:** this is the design for v1.0, and both layers are built as described.
 
 ---
 
@@ -15,11 +15,11 @@ open a raw folder  ->  Database      the sweep tree, read from the logFile
                        Signal        one named quantity, N-dimensional
                            |          knows: axes, units, which files it spans
                            v
-psf_parser.load    ->  PsfFile       one file, faithfully
+psf_parser.File    ->  File          one file, faithfully
                                       knows: header, types, variables
 ```
 
-`PsfFile` answers what is in this file. `Database` answers what this simulation produced. `Signal` bridges
+`File` answers what is in this file. `Database` answers what this simulation produced. `Signal` bridges
 them: it spans files but presents as one thing.
 
 **A signal cannot be built from one file.** In a nested sweep the quantity `out` is spread over nine files:
@@ -39,7 +39,7 @@ result looks wrong, you want to look at the one file behind it.
 ## The file layer
 
 ```python
-f = psf_parser.load("raw/myac.ac")
+f = psf_parser.File("raw/myac.ac")
 
 f.header  # dict
 f.types  # dict[str, PsfType], the catalogue, kept whole
@@ -62,7 +62,7 @@ values they hold. Two classes would mean special-casing at every call site.
 **No stored file layout.** `f.sweep`, `f.entries` and `len(f)` already say whether a file is a table, named entries or
 empty. A stored copy holds no information of its own and could only disagree.
 
-**`properties` is kept verbatim, everywhere.** This format has no specification, and what looks like noise can matter.
+**`properties` is kept verbatim, everywhere.** This format has no public specification, and what looks like noise can matter.
 The logFile's sweep coordinates live there.
 
 **Declaration ids stay in the parser.** psfbin identifies declarations by numeric id, and psfascii has no such thing.
@@ -98,7 +98,7 @@ sees. `.copy()` gives a writable one.
 
 Parsers work in two phases, at the point where the file itself splits: declarations, then values.
 
-| Arrangement | First phase, at `load` | Second phase, on first access |
+| Arrangement | First phase, at `File(path)` | Second phase, on first access |
 |---|---|---|
 | Named entries | Reads everything, because declarations sit among the values | Nothing left to do |
 | Tagged psfbin | Stops at the value section | One array over the rows, keeping every column |
@@ -110,16 +110,16 @@ Parsers work in two phases, at the point where the file itself splits: declarati
 Two kinds exist, and both are used.
 
 **File-level:** the Database parses the logFile and defers the rest. Parsing the logFile takes about 1.5 ms, against 32 ms
-for all 37 binary files and 66 ms for all 37 ascii files in the test run.
+for all 37 binary files and 66 ms for all 37 ascii files of the `rc_lowpass@23.1` run.
 
-**Value-level:** `load` reads declarations only, so browsing names and units stays cheap. The larger gain is reading one
+**Value-level:** `File(path)` reads declarations only, so browsing names and units stays cheap. The larger gain is reading one
 column from a windowed psfbin file without touching the others, because the values there sit in separate runs per column.
 Tagged rows and ascii text interleave their columns, so the first read goes through all of them and keeps them. Reading
 one and dropping the rest would save no peak memory, and would cost a full read per column in a loop over all traces.
 
-`load` is always lazy, with no flag, so there is one code path.
+Reading is always lazy, with no flag, so there is one code path.
 
-No file handle stays open between the phases. `load` remembers the path, and each read opens the file, takes what it needs
+No file handle stays open between the phases. A `File` remembers its path, and each read opens the file, takes what it needs
 and closes it. So there is nothing to close, and nothing stays locked on Windows. A Database spanning thousands of files
 needs this anyway, because of the limit on open files.
 
@@ -127,8 +127,8 @@ needs this anyway, because of the limit on open files.
 
 Laziness moves some errors later, and these rules keep the cost small:
 
-- **Truncation fails at `load`,** because a whole file ends in `Clarissa` or `END`.
-- **A file that changed since `load` fails on the next read,** comparing size and modification time. Otherwise values from a
+- **Truncation fails at `File(path)`,** because a whole file ends in `Clarissa` or `END`.
+- **A file that changed since it was opened fails on the next read,** comparing size and modification time. Otherwise values from a
   new run could sit under the old declarations.
 - **Damage inside the values fails on access,** when those values are read, as far as it can be seen at all. A
   changed byte inside a number gives a different number, and PSF has no checksum, so that cannot be detected.
@@ -141,7 +141,7 @@ how the API was used, such as a missing name, stay as the standard `KeyError` an
 - `PsfParseError` means the file could not be read: malformed, truncated or not PSF at all. It is also a `ValueError`, as
   `json.JSONDecodeError` and `tomllib.TOMLDecodeError` are.
 - `PsfStructureError` means a file parsed but breaks an invariant the model relies on. This almost always means a parser desynchronised,
-  so for a format with no specification, it separates a broken file from a bug in this package.
+  so for a format with no public specification, it separates a broken file from a bug in this package.
 
 ### The check that matters
 
@@ -153,7 +153,7 @@ something to check.
 ### Two parsers, not one
 
 The parsers are not unified behind a shared source protocol. psfbin has containers, indexes, padding and a table of contents,
-and psfascii has a token stream. A protocol over those would be all interface and no substance, on a format with no specification.
+and psfascii has a token stream. A protocol over those would be all interface and no substance, on a format with no public specification.
 They share what they deliver, the model and the `check`, and all format knowledge stays private to each.
 
 ---
@@ -165,13 +165,13 @@ reads only the logFile at first and parses a data file when its values are asked
 
 ```python
 db = psf_parser.Database("raw/")
-print(db)  # every analysis: path, axes, signals
+print(db)  # the run, then every analysis: path, axes, size on disk
 a = db["mysweep/mynestedsweep/ac2"]  # an Analysis
 s = a["out"]  # a Signal
 s.values.shape  # (3, 3, 61)
 [ax.name for ax in s.axes]  # ["R1:r", "C1:c", "freq"]
 s.at({"R1:r": 2000})  # the Signal at R1:r = 2k, shape (3, 61)
-s[1, 2].file  # the PsfFile behind one point
+s[1, 2].file  # the File behind one point
 ```
 
 ### The objects
@@ -180,10 +180,10 @@ s[1, 2].file  # the PsfFile behind one point
 |---|---|---|
 | `Database` | One raw folder | `analyses` (path to `Analysis`), `db[path]`, `db.entry(name)`, `str(db)` lists everything |
 | `Analysis` | One result tree: an analysis with the sweeps around it | `path`, `entry`, `has_path`, `missing`, `signals` (name to `Signal`), `a[name]` |
-| `Signal` | One quantity of an analysis, over all its files | `name`, `units`, `axes`, `values`, `value`, `ragged`, `s[i, j]`, `at({...})`, `fields`, `field(name)`, `files`, `file` |
+| `Signal` | One quantity of an analysis, over all its files | `name`, `units`, `axes`, `values`, `value`, `ragged`, `s[i, j]`, `for run in s`, `len(s)`, `at({...})`, `fields`, `field(name)`, `files`, `file` |
 | `Axis` | One sweep level, or the innermost axis | `name`, `units`, `values`, `parameters`, `len(axis)` |
 
-`db.analyses` and `a.signals` are read-only mappings, as `PsfFile.variables` is at file level.
+`db.analyses` and `a.signals` are read-only mappings, as `File.variables` is at file level.
 
 ### Analyses and their paths
 
@@ -222,6 +222,8 @@ then the innermost axis of the leaf files, so the shape follows the nesting in t
 ### Indexing, selection and ragged trees
 
 `s[i]` is the Signal at position `i` of the outermost axis, with the remaining axes, and `s[i, j]` goes two levels down.
+Looping over `s` gives `s[0]`, `s[1]` and so on, as looping over a numpy array goes along its first axis, and
+`len(s)` is that axis's length. A Signal without axes has neither.
 `s.at({"temp": 27})` selects by value. A value must match a point of that axis up to float rounding: no match, or two,
 raises and lists the nearest values. Selection never picks the nearest point and never interpolates, because both answer a
 different question than the one asked.
@@ -240,12 +242,13 @@ so it can be indexed only after the axes outside it.
 
 A killed run leaves a logFile that names files which are missing or truncated. Opening still works. A missing or
 unreadable file is a hole, handled like a ragged point: `a.missing` lists them, the points around it can be read, and
-`s.values` raises and names the files. A folder without a logFile raises and points to `psf_parser.load`, because
+`s.values` raises and names the files: `FileNotFoundError` when every file of `s` is missing, such as one stopped run,
+and `ValueError` when only some are. The listing notes the missing files of each analysis. A folder without a logFile raises and points to `psf_parser.File`, because
 without the logFile the tree and the outer coordinates are gone.
 
 ### Back to the file
 
-`s.files` gives the path of every leaf file, shaped like the outer axes. `s.file` gives the loaded `PsfFile` when the
+`s.files` gives the path of every leaf file, shaped like the outer axes. `s.file` gives the `File` when the
 Signal spans exactly one file, and raises otherwise, as `value` does for `values`.
 
 ### What is read when
@@ -255,7 +258,7 @@ Signal spans exactly one file, and raises otherwise, as `value` does for `values
 | `Database(folder)` | the logFile |
 | `a.signals`, `a[name]` | the declarations of one leaf file |
 | `s.axes` | the logFile, the parent sweep files, and the sweep column of every leaf file, to see whether they agree |
-| `s.values`, `s[i]`, `s.at(...)` | the leaf files needed, through `psf_parser.load` |
+| `s.values`, `s[i]`, `s.at(...)` | the leaf files needed, through `psf_parser.File` |
 
 Loaded files keep their columns, and a Signal keeps its stacked array. So a Signal over several files is held twice,
 once as columns and once stacked. A Signal over one file is a view of that file's column and costs nothing extra.
@@ -267,15 +270,15 @@ once as columns and once stacked. A Signal over one file is a view of that file'
 ```
 src/psf_parser/
   __init__.py     the public names
-  _load.py        load: one file, either encoding
+  _read.py        read: fills a File from either encoding
   errors.py       PsfParserError -> PsfParseError, PsfStructureError
-  model.py        Kind, Role, PsfType, Variable, PsfFile
+  model.py        Kind, Role, PsfType, Variable, File
   database.py     the Database layer
   _check.py       the rules every parsed file must meet
   _ascii/         tokenizer.py, parser.py
   _binary/        reader.py, chunk.py, parser.py
 ```
 
-Anything under a leading underscore can change in any release. The parsers are the part most likely to change, because the format has no
+Anything under a leading underscore can change in any release. The parsers are the part most likely to change, because the format has no public
 specification, and promising less there is what makes a 1.0 promise affordable. Users import from the top level, so `database.py` can be
 split later without anyone noticing.

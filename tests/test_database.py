@@ -9,6 +9,7 @@ import pytest
 from tests.conftest import RUNS_DIR
 
 import psf_parser
+from psf_parser import database
 
 # The path of every analysis in the corpus, in logFile order. A change to the naming rules shows here
 # as a diff. Entry names stand in where no netlist path can be derived (format-notes 4.4).
@@ -137,10 +138,51 @@ def test_paramset_level_is_named_after_its_statement():
     assert level.parameters == ("rval", "cval")
 
 
-def test_listing_shows_paths_and_axes():
+def test_listing_shows_the_run_then_paths_axes_and_sizes():
     listing = str(psf_parser.Database(RUNS_DIR / "rc_lowpass@25.1" / "ascii")).splitlines()
-    assert listing[0].endswith("rc_lowpass@25.1/ascii: 12 analyses")
-    assert listing[10].split() == ["mysweep/mynestedsweep/ac2", "R1:r", "(3),", "C1:c", "(3),", "freq"]
+    assert listing[0].endswith("rc_lowpass@25.1/ascii")
+    assert listing[1:4] == ["  RC Low-Pass Filter", "  Spectre 25.1.0.181.isr3, Thu Nov 19 18:29:25 2026", ""]
+    assert listing[4].startswith("12 analyses:")
+    assert listing[5].split()[:1] == ["myinfo_Oppoint"]
+    assert listing[14].split()[:-2] == ["mysweep/mynestedsweep/ac2", "R1:r", "(3),", "C1:c", "(3),", "freq"]
+    # The total on the count line ends where the size column ends.
+    assert {len(line) for line in listing[4:]} == {len(listing[4])}
+
+
+def test_listing_sizes_count_every_file_of_a_tree_and_add_up():
+    folder = RUNS_DIR / "rc_lowpass@25.1" / "binary"
+    db = psf_parser.Database(folder)
+    files = [*folder.glob("mysweep-*_mynestedsweep-*_ac2.ac"), *folder.glob("mysweep-*_mynestedsweep_ac2.sweep")]
+    files.append(folder / "mysweep_ac2.sweep")
+    assert len(files) == 13
+    assert db["mysweep/mynestedsweep/ac2"]._size == sum(file.stat().st_size for file in files)
+    listing = str(db).splitlines()
+    total = sum(analysis._size for analysis in db.analyses.values())
+    assert listing[4].endswith(f"{total / 1000:.1f} kB")
+
+
+@pytest.mark.parametrize(
+    ("size", "shown"),
+    [(0, "0 B"), (999, "999 B"), (1000, "1.0 kB"), (113588, "113.6 kB"), (999949, "999.9 kB"), (999950, "1.0 MB")],
+)
+def test_sizes_are_shown_in_decimal_units(size, shown):
+    assert database._format_size(size) == shown
+
+
+def test_header_is_the_logfile_header():
+    folder = RUNS_DIR / "sweeps@21.1" / "ascii"
+    db = psf_parser.Database(folder)
+    assert dict(db.header) == psf_parser.File(folder / "logFile").header
+    assert db.header["version"] == "21.1.0.132.isr1"
+
+
+def test_listing_leaves_out_what_the_header_lacks(tmp_path):
+    folder = _copy(tmp_path, "default_precision@25.1")
+    _edit_logfile(folder, '"design" "//', '"designed" "//')
+    _edit_logfile(folder, '"version" "25.1', '"versioned" "25.1')
+    listing = str(psf_parser.Database(folder)).splitlines()
+    assert listing[1:3] == ["  Thu Nov 19 18:29:23 2026", ""]
+    assert listing[3].split()[:2] == ["4", "analyses:"]
 
 
 def test_listing_marks_entry_names():
@@ -173,8 +215,41 @@ def test_missing_lists_deleted_leaf_files(tmp_path):
     assert db["mysweep/ac1"].missing == ()
 
 
-def test_folder_without_logfile_points_to_load(tmp_path):
-    with pytest.raises(FileNotFoundError, match=r"psf_parser\.load"):
+def test_a_run_whose_file_is_missing_raises_file_not_found(tmp_path):
+    folder = _copy(tmp_path, "rc_lowpass@25.1", "binary")
+    (folder / "mymonte-003_tran1.tran.tran").unlink()
+    out = psf_parser.Database(folder)["mymonte/tran1"]["out"]
+    with pytest.raises(
+        FileNotFoundError, match=r"^'out' in 'mymonte/tran1': mymonte-003_tran1\.tran\.tran is missing$"
+    ):
+        _ = out[2].values
+    assert len(out[0].values) == 62
+    with pytest.raises(ValueError, match=r"mymonte-003_tran1\.tran\.tran is missing"):
+        _ = out.values
+
+
+def test_outer_point_with_every_file_missing_raises_file_not_found(tmp_path):
+    folder = _copy(tmp_path, "rc_lowpass@25.1", "binary")
+    for file in folder.glob("mysweep-002_mynestedsweep-*_ac2.ac"):
+        file.unlink()
+    out = psf_parser.Database(folder)["mysweep/mynestedsweep/ac2"]["out"]
+    with pytest.raises(FileNotFoundError, match=r"-000_ac2\.ac, \S+-001_ac2\.ac, \S+-002_ac2\.ac are missing$"):
+        _ = out[2].values
+    assert out[1].values.shape == (3, 61)
+
+
+def test_listing_counts_missing_files(tmp_path):
+    folder = _copy(tmp_path, "rc_lowpass@25.1", "binary")
+    for name in ("mymonte-003_tran1.tran.tran", "mysweep-000_ac1.ac", "mysweep-001_ac1.ac"):
+        (folder / name).unlink()
+    lines = {line.split()[0]: line for line in str(psf_parser.Database(folder)).splitlines()[5:]}
+    assert "iteration (3), time (1 file missing)" in lines["mymonte/tran1"]
+    assert "R1:r (3), freq (2 files missing)" in lines["mysweep/ac1"]
+    assert "missing" not in lines["mysweep/dc1"]
+
+
+def test_folder_without_logfile_points_to_file(tmp_path):
+    with pytest.raises(FileNotFoundError, match=r"psf_parser\.File"):
         psf_parser.Database(tmp_path)
 
 

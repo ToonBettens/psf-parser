@@ -107,6 +107,30 @@ def test_indexing_rejects_slices_and_overflow(rc):
         out[0, 0, 0, 0]
 
 
+def test_looping_goes_along_the_first_axis(rc):
+    out = rc["mysweep/mynestedsweep/ac2"]["out"]
+    assert len(out) == 3
+    runs = list(out)
+    assert [axis.name for axis in runs[0].axes] == ["C1:c", "freq"]
+    assert all(np.array_equal(run.values, out.values[i]) for i, run in enumerate(runs))
+    assert len(runs[0]) == 3
+
+
+def test_looping_over_a_plain_signal_gives_its_points(rc):
+    out = rc["myac"]["out"]
+    assert len(out) == 61
+    assert [point.value for point in out] == out.values.tolist()
+
+
+def test_signal_without_axes_has_no_length_and_is_still_true(rc):
+    point = rc["myac"]["out"][0]
+    with pytest.raises(TypeError, match="no axes"):
+        len(point)
+    with pytest.raises(TypeError, match="no axes"):
+        iter(point)
+    assert point
+
+
 def test_selection_by_value(rc):
     out = rc["mysweep/mynestedsweep/ac2"]["out"]
     assert np.array_equal(out.at({"R1:r": 2000}).values, out.values[1])
@@ -125,7 +149,7 @@ def test_selection_lists_the_nearest_values(rc):
 
 def test_standalone_signal_is_its_file_variable(rc):
     out = rc["myac"]["out"]
-    file = psf_parser.load(rc.folder / "myac.ac")
+    file = psf_parser.File(rc.folder / "myac.ac")
     assert np.array_equal(out.values, file["out"].values)
     assert [axis.name for axis in out.axes] == ["freq"]
     assert out.file.path == file.path
@@ -149,8 +173,10 @@ def test_monte_carlo_transient_is_ragged(rc):
         _ = out.axes[1].values
     assert len(out.axes[0]) == 3
     assert out.axes[0].values.tolist() == [1, 2, 3]
-    lengths = sorted(len(out[i].values) for i in range(len(out.axes[0])))
-    assert lengths == [62, 62, 63]
+    assert len(out) == 3
+    times = [run.axes[0].values for run in out]
+    assert sorted(len(time) for time in times) == [62, 62, 63]
+    assert all(len(run.values) == len(time) for run, time in zip(out, times, strict=True))
 
 
 def test_paramset_axis_holds_both_parameters():
@@ -237,7 +263,7 @@ def test_operating_point_has_no_axes(rc):
     out = rc["myop"]["out"]
     assert out.axes == ()
     assert out.values.shape == ()
-    assert out.value == psf_parser.load(rc.folder / "myop.dc")["out"].value
+    assert out.value == psf_parser.File(rc.folder / "myop.dc")["out"].value
 
 
 def test_swept_operating_point_has_only_the_sweep_axis():
@@ -274,7 +300,7 @@ def test_struct_field_is_a_signal_over_the_same_axes():
     assert total.units == "V^2/Hz"
     assert total.fields == ()
     assert total[0].value == total.values[0]
-    file = psf_parser.load(SMALL / "binary" / "mynoise.noise")
+    file = psf_parser.File(SMALL / "binary" / "mynoise.noise")
     assert total.values.tolist() == [point["total"] for point in file["R1"].values]
 
 
