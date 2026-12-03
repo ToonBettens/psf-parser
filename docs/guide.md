@@ -99,6 +99,8 @@ Database rc_lowpass.raw
   mymonte/tran1               iteration (3), time        113.6 kB
 ```
 
+From a terminal, `psf-parser ./rc_lowpass.raw` prints the same listing.
+
 An analysis is found by its netlist path: the statement names from the outside
 in, separated by `/`. Where one statement writes several results, the kind
 follows a dot, as in `mypss.td` and `mypss.fd` for a pss, or `mystb.margin`
@@ -328,12 +330,12 @@ Database read it:
 
 ```python
 print(out.files.shape)
-print(out[1, 2].file)
+print(out[1, 2].file.path)
 ```
 
 ```text
 (3, 3)
-<File rc_lowpass.raw/mysweep-001_mynestedsweep-002_ac2.ac: 4 variables>
+rc_lowpass.raw/mysweep-001_mynestedsweep-002_ac2.ac
 ```
 
 `psf.File()` reads one file on its own, with or without a logFile. A

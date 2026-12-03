@@ -270,6 +270,8 @@ once as columns and once stacked. A Signal over one file is a view of that file'
 ```
 src/psf_parser/
   __init__.py     the public names
+  __main__.py     python -m psf_parser, the same as the psf-parser command
+  _cli.py         the psf-parser command: prints a Database or a File
   _read.py        read: fills a File from either encoding
   errors.py       PsfParserError -> PsfParseError, PsfStructureError
   model.py        Kind, Role, PsfType, Variable, File

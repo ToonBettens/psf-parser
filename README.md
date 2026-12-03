@@ -38,6 +38,16 @@ print(out.values.shape, [axis.name for axis in out.axes])
 
 See the [guide](docs/guide.md) for how to use the package.
 
+## Command line
+
+`psf-parser` prints what a raw folder holds, every analysis with its axes and
+size, or the variables of a single file:
+
+```bash
+psf-parser ./raw
+psf-parser ./raw/myac.ac
+```
+
 ## What is tested
 
 The PSF specification is not publicly available, so psf-parser is built

@@ -15,7 +15,7 @@ import numpy as np
 
 from psf_parser._columns import as_column
 from psf_parser.errors import PsfParseError, PsfParserError
-from psf_parser.model import File, Kind, Properties, Scalar, Variable
+from psf_parser.model import File, Kind, Properties, Scalar, Variable, describe_run
 
 LOGFILE = "logFile"
 ENTRY_FIELDS = ("analysisType", "dataFile", "parent", "sweepVariable")
@@ -774,14 +774,7 @@ class Database:
 
     def __str__(self) -> str:
         lines = [f"Database {self.folder}"]
-        title = str(self.header.get("design", "")).strip().removeprefix("//").strip()
-        if title:
-            lines.append(f"  {title}")
-        version = str(self.header.get("version", "")).strip()
-        started = str(self.header.get("Log Time Stamp", "")).strip()
-        run = ", ".join(part for part in (f"Spectre {version}" if version else "", started) if part)
-        if run:
-            lines.append(f"  {run}")
+        lines.extend(f"  {line}" for line in describe_run(self.header, "Log Time Stamp"))
 
         count = len(self.analyses)
         rows = []

@@ -208,6 +208,33 @@ class File:
     def __len__(self) -> int:
         return len(self.variables)
 
+    def __str__(self) -> str:
+        lines = [f"File {self.path}" if self.path else "File"]
+        lines.extend(f"  {line}" for line in describe_run(self.header, "analysis description"))
+        count = len(self.variables)
+        lines.append("")
+        lines.append(f"{count} {'variable' if count == 1 else 'variables'}{':' if count else ''}")
+        rows = [(v.name, v.units or "", v.type.kind.value, "sweep" if v.role is Role.SWEEP else "") for v in self]
+        widths = [max((len(row[column]) for row in rows), default=0) for column in range(3)]
+        for row in rows:
+            cells = [cell.ljust(width) for cell, width in zip(row, widths, strict=False)] + [row[3]]
+            lines.append(("  " + "   ".join(cells)).rstrip())
+        return "\n".join(lines)
+
     def __repr__(self) -> str:
         name = f" {self.path}" if self.path else ""
         return f"<File{name}: {len(self.variables)} variables>"
+
+
+def describe_run(header: Mapping[str, Scalar], detail: str) -> list[str]:
+    """The run's title, then its Spectre version with one more header field, leaving out what's absent."""
+    lines = []
+    title = str(header.get("design", "")).strip().removeprefix("//").strip()
+    if title:
+        lines.append(title)
+    version = str(header.get("version", "")).strip()
+    extra = str(header.get(detail, "")).strip()
+    run = ", ".join(part for part in (f"Spectre {version}" if version else "", extra) if part)
+    if run:
+        lines.append(run)
+    return lines
