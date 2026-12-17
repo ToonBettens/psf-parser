@@ -1,6 +1,6 @@
 [project]
 name = "psf-parser"
-version = "1.0.0"
+version = "1.0.0.dev0"
 description = "A pure-Python reader for Cadence Spectre's PSF results, as numpy arrays."
 authors = [
     {name = "ToonBettens",email = "toon.bettens@outlook.com"}
